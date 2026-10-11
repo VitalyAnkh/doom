@@ -3191,7 +3191,7 @@ the ability to change image too).
 Each plist should have the following properties:
 - :height, the height of the image
 - :min-height, the minimum `frame-height' for image
-- :padding, a `+dashboard-banner-padding' (top . bottom) padding
+- :padding, a `+dashboard-banner-vertical-padding' (top . bottom) padding
   specification to apply
 Optionally, each plist may set the following two properties:
 - :template, a non-default template file
@@ -3362,7 +3362,7 @@ in hooks that call functions with arguments."
                 (fancy-splash-filename (car custom-enabled-themes)
                                        fancy-splash-image-template
                                        (plist-get appropriate-size :height)))
-            +dashboard-banner-padding (plist-get appropriate-size :padding)
+            +dashboard-banner-vertical-padding (plist-get appropriate-size :padding)
             fancy-splash--last-size appropriate-size
             fancy-splash--last-theme (car custom-enabled-themes))
       (+dashboard-reload))))
@@ -3375,13 +3375,14 @@ of the graphical one. I'd also like to use something simple for this.
 
 #+begin_src emacs-lisp
 (defun doom-dashboard-draw-ascii-emacs-banner-fn ()
+  ;; Doom's banner widget aligns and inserts the returned string.
   (propertize
    (string-join
     '(",---.,-.-.,---.,---.,---."
       "|---'| | |,---||    `---."
       "`---'` ' '`---^`---'`---'")
     "\n")
-   'face 'doom-dashboard-banner))
+   'face '+dashboard-banner))
 #+end_src
 
 Now we just need this as Doom's ASCII banner function.
