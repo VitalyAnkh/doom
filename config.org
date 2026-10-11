@@ -2243,7 +2243,7 @@ ess                          ; emacs speaks statistics
 ;;faust                      ; dsp, but you get to keep your soul
 ;;fsharp                     ; ML stands for Microsoft's Language
 ;;fstar                      ; (dependent) types and (monadic) effects and Z3
-(gdscript +lsp +tree-sistter)                   ; the language you waited for
+(gdscript +lsp +tree-sitter)                    ; the language you waited for
 (graphql +lsp)             ; Give queries a REST
 (go +lsp +tree-sitter)                    ; the hipster dialect
 (haskell +lsp +tree-sitter)             ; a language that's lazier than I am
@@ -2276,7 +2276,7 @@ lua                          ; one-based indices? one-based indices
  +gnuplot                    ; who doesn't like pretty pictures
  ;;+pomodoro                 ; be fruitful with the tomato technique
  +present                    ; using org-mode for presentations
- +roam2)                     ; wander around notes
+ +roam)                      ; wander around notes
 ;;php                        ; perl's insecure younger brother
 ;; plantuml                   ; diagrams for confusing people more
 ;;purescript                 ; javascript, but functional
