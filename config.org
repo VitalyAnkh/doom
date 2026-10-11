@@ -3975,7 +3975,7 @@ anything to be run.
 ;;   (message ";; setup.sh did not exist during tangle. Tangle again.")
 ;;   (pp-to-string
 ;;    `(unless noninteractive
-;;       (add-hook! 'doom-init-ui-hook #'+literate-tangle-async-h))))
+;;       (add-hook! 'doom-init-ui-hook #'+literate-tangle--async))))
 #+end_src
 
 #+begin_src emacs-lisp :noweb no-export
