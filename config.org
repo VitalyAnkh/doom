@@ -9244,9 +9244,12 @@ Add major modes for LLVM's =LLVM IR= and =TableGen=.
 
 #+call: confpkg("!Pkg OCaml")
 
-I love auto-formatting =OCaml= code.
+I love auto-formatting =OCaml= code. Doom's =:editor format= module with
+=+onsave= does that through apheleia's =ocamlformat= formatter, so this global
+hook stays commented out: ~ocamlformat-before-save~ came from the
+=ocamlformat= package, which nothing installs any more.
 #+begin_src emacs-lisp
-(add-hook 'before-save-hook 'ocamlformat-before-save)
+;; (add-hook 'before-save-hook 'ocamlformat-before-save)
 #+end_src
 ** Rust
 #+call: confpkg()
