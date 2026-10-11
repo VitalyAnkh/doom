@@ -11550,6 +11550,18 @@ set palette defined ( 0 '%s',\
 
 #+call: confpkg("Org exports", after="ox")
 
+The LaTeX and Beamer export settings below declare export features with
+~org-export-update-features~, which tecosaur's Org fork provides and upstream Org
+does not. With upstream Org these declarations are ignored, so the rest of those
+settings still apply.
+
+#+begin_src emacs-lisp
+(unless (fboundp 'org-export-update-features)
+  (defmacro org-export-update-features (&rest _)
+    "Ignore export feature declarations, which upstream Org does not support."
+    nil))
+#+end_src
+
 **** General settings
 
 By default Org only exports the first three levels of headings as ... headings.
