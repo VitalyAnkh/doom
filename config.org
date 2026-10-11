@@ -2388,7 +2388,7 @@ aspects are nice, but on others I prefer Fira.
       ;; doom-symbol-font (font-spec :family "LXGW WenKai" :size 17)
       doom-variable-pitch-font (font-spec :family "Libertinus Serif" :size 15)
       ;; doom-variable-pitch-font (font-spec :family "CMU Typewriter Text" :size 17)
-      doom-emoji-font (font-spec :family "Twemoji" :size 15)
+      ;; doom-emoji-font (font-spec :family "Twemoji" :size 15)
       doom-serif-font (font-spec :family "Libertinus Serif" :size 15))
 
 (add-hook 'after-setting-font-hook (lambda ()
@@ -2400,7 +2400,7 @@ aspects are nice, but on others I prefer Fira.
                              (set-fontset-font "fontset-default" 'symbol "Noto Sans Symbols2" nil 'prepend)
                              (set-fontset-font "fontset-default" 'symbol "Segoe UI Emoji" nil 'append)
                              (set-fontset-font "fontset-default" 'symbol "Free Serif" nil 'prepend)
-                             (set-fontset-font "fontset-default" 'symbol "Twemoji" nil 'prepend)
+                             ;; (set-fontset-font "fontset-default" 'symbol "Twemoji" nil 'prepend)
                              ;;(set-face-attribute 'default nil :font "Droid Sans Mono")
                              ;; East Asia: 你好, 早晨, こんにちは, 안녕하세요
                              ;; (set-fontset-font "fontset-default" 'unicode-bmp "LXGW WenKai" nil 'prepend)
@@ -2441,10 +2441,14 @@ To actually sort out emojis, all that's really needed here is to apply
 =doom-emoji-font=, which needs to be done /here/ because it's not /actually/ a Doom
 font variable, but rather my own addition.
 
+While =doom-emoji-font= is commented out above, so is this hook: Doom then uses
+the first installed font in ~doom-emoji-fallback-font-families~, which is Apple
+Color Emoji on macOS and Noto Color Emoji on Linux.
+
 #+begin_src emacs-lisp
-(add-hook! 'after-setting-font-hook
-  (defun +emoji-set-font ()
-    (set-fontset-font t 'emoji doom-emoji-font nil 'prepend)))
+;; (add-hook! 'after-setting-font-hook
+;;   (defun +emoji-set-font ()
+;;     (set-fontset-font t 'emoji doom-emoji-font nil 'prepend)))
 #+end_src
 
 We might as well also construct a regexp to make identifying emojis if buffers
