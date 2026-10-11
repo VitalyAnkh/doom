@@ -6856,6 +6856,8 @@ within Emacs. Let's add =emacs-smart-input-source= to support smart input method
 
 #+begin_src emacs-lisp
 (use-package! sis
+  ;; The configuration below drives fcitx5, which only exists on Linux.
+  :when (featurep :system 'linux)
   ;;:hook
   ;;enable the /follow context/ and /inline region/ mode for specific buffers
   ;;(((text-mode prog-mode) . sis-context-mode)
