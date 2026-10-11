@@ -1327,6 +1327,249 @@ There we go, that should do the trick, so long as we call the =bootstrap= block 
 the start of the tangle process. This is done by calling =bootstrap= within the
 [[Preparation][confpkg preparation]] stage.
 
+*** Dependency map
+
+We can use the information collected in the execution of confpkg to create a
+dependency map.
+
+#+name: confpkg-create-depmap
+#+begin_src emacs-lisp
+(defun confpkg-create-depmap ()
+  (let* ((doom-init ; ((:category modules...)...)
+          (with-temp-buffer
+            (insert-file-contents "init.el")
+            (cl-remove-if-not
+             #'cdr
+             (cdr (nreverse
+                   (mapcar
+                    #'nreverse
+                    (cdr (cl-reduce
+                          (lambda (result new)
+                            (cond
+                             ((keywordp new)
+                              (push (list new) result))
+                             ((consp new)
+                              (push (if (keywordp (car new))
+                                        (if (consp (caddr new))
+                                            (caaddr new)
+                                          (caddr new))
+                                      (car new))
+                                    (car result)))
+                             ((symbolp new)
+                              (push new (car result))))
+                            result)
+                          (cdr (read (buffer-string)))
+                          :initial-value (list nil)))))))))
+         (doom-module-trees ; ("/path/to/modules"...), highest priority first
+          (or (bound-and-true-p doom-module-load-path)
+              (error "Cannot locate Doom's module trees: `doom-module-load-path' is unset")))
+         (doom-module-packages-file ; :category, module -> "/path/to/packages.el"
+          (lambda (category module)
+            (cl-some
+             (lambda (tree)
+               (let ((path (format "%s/%s/%s/packages.el"
+                                   tree
+                                   (substring (symbol-name category) 1)
+                                   module)))
+                 (and (file-exists-p path) path)))
+             doom-module-trees)))
+         (doom-module-packages ; ((:category (module "pkgs"...)...)...)
+          (mapcar
+           (lambda (category)
+             (cons category
+                   (cl-remove-if
+                    #'null
+                    (mapcar
+                     (lambda (module)
+                       (let ((module-packages-path
+                              (funcall doom-module-packages-file category module)))
+                         (and module-packages-path
+                              (cons module
+                                    (with-temp-buffer
+                                      (insert-file-contents module-packages-path)
+                                      (goto-char (point-min))
+                                      (let (pkgs)
+                                        (while (re-search-forward
+                                                "^[[:space:]]*(package![[:space:]\n]+\\([^[:space:]]+\\)\\b"
+                                                nil t)
+                                          (push (match-string 1) pkgs))
+                                        pkgs))))))
+                     (alist-get category doom-init)))))
+           (mapcar #'car doom-init)))
+         (doom-package-modules ; (("pkg" . (category . module))...)
+          (let (pkg-cat-mod)
+            (mapc
+             (lambda (category)
+               (mapc
+                (lambda (module)
+                  (mapc
+                   (lambda (pkg)
+                     (push (cons pkg (cons (car category) (car module)))
+                           pkg-cat-mod))
+                   (cdr module)))
+                (cdr category)))
+             doom-module-packages)
+            pkg-cat-mod))
+         (doom-all-packages ; ("pkgs"...)
+          (apply #'append
+                 (mapcar #'cdr
+                         (apply #'append
+                                (mapcar #'cdr
+                                        doom-module-packages)))))
+         (doom-all-packages-rx ; "\\_<\\(pkg1|pkg2...\\)\\_>"
+          (regexp-opt doom-all-packages 'symbols))
+         (confpkg-used-doom-pkgs ; (("config-pkg" "pkgs"...)...)
+          (cl-remove-if-not
+           #'cdr
+           (mapcar
+            (lambda (confpkg)
+              (let ((pkgs-used) case-fold-search)
+                (with-temp-buffer
+                  (insert-file-contents (plist-get confpkg :file))
+                  (goto-char (point-min))
+                  (while (re-search-forward doom-all-packages-rx nil t)
+                    (push (match-string 0) pkgs-used)))
+                (cons
+                 (plist-get confpkg :package)
+                 (cl-delete-duplicates pkgs-used :test #'equal))))
+            confpkg--list)))
+         (doom-configured-packages ; (("pkg" . (category . module))...)
+          (mapcar
+           (lambda (pkg)
+             (assoc pkg doom-package-modules))
+           (cl-delete-duplicates
+            (apply #'append
+                   (mapcar #'cdr confpkg-used-doom-pkgs))
+            :test #'equal)))
+         (dot-common-preamble
+          "digraph {
+  graph [bgcolor=\"transparent\"]
+  overlap=\"prism\"
+  node [shape=\"underline\", penwidth=\"2\", style=\"rounded,filled\", fillcolor=\"#efefef\", color=\"#c9c9c9\", fontcolor=\"#000000\", fontsize=\"18pt\", fontname=\"Alegreya Sans\"]
+  edge [color=\"#aaaaaa\", penwidth=\"1.2\"]\n")
+         )
+    (with-temp-file "subconf/doom-modules.dot"
+      (insert dot-common-preamble
+              "\
+  overlap_scaling=-40
+  // Doom
+  \"Doom\" [color=\"#a991f1\", shape=\"circle\", penwidth=\"8\", fontsize=\"52pt\", fontstyle=\"bold\"]
+  node [color=\"#813d9c\"]\n")
+      (dolist (category doom-init)
+        (insert (format "  %1$S [fontsize=\"36pt\"]\n  %1$S -> \"Doom\"\n"
+                        (symbol-name (car category))))
+        (dolist (module (cdr category))
+          (insert (format "  %1$S [label=%2$S]\n  %1$S -> %3$S\n"
+                          (format "%s %s" (car category) module)
+                          (symbol-name module)
+                          (symbol-name (car category))))))
+      (insert "// Packages
+  node [fillcolor=\"#e69055\", penwidth=0, shape=\"circle\", fixedsize=true, width=0.1]\n")
+      (let (drawn-pkgs (n 0) node)
+        (dolist (category doom-module-packages)
+          (dolist (module (cdr category))
+            (dolist (pkg (cdr module))
+              (setq node
+                    (if (member pkg drawn-pkgs)
+                        (format "%s-%d" pkg (cl-incf n))
+                      (push pkg drawn-pkgs)
+                      pkg))
+              (insert (format "  %S [label=\"\"]\n  %S -> \"%s %s\"\n"
+                              node node (car category) (car module)))))))
+      (insert "}"))
+
+    (with-temp-file "subconf/map.dot"
+      (insert
+       dot-common-preamble
+       "overlap_scaling=-12
+  // Config
+  \"Config\" [color=\"#51afef\", shape=\"circle\", penwidth=\"5\", fontsize=\"26pt\"]
+  // Subconf entries
+  node [color=\"#4db5bd\"]\n"
+       (mapconcat
+        (lambda (confpkg)
+          (format "  %1$S [label=%S]\n  %1$S -> \"Config\""
+                  (plist-get confpkg :package)
+                  (replace-regexp-in-string
+                   "\\`!Pkg " "⚙️ " (plist-get confpkg :name))))
+        confpkg--list
+        "\n")
+       "\n  // Packages
+  node [color=\"#e69055\"]\n"
+       (mapconcat
+        (lambda (pkg)
+          (format "  %S [label=\"📦 %s\"]" pkg pkg))
+        (cl-delete-duplicates
+         (apply #'append
+                (mapcar
+                 (lambda (confpkg)
+                   (plist-get confpkg :package-statements))
+                 confpkg--list))
+         :test #'equal)
+        "\n")
+       "\n // Edges
+  edge [color=\"#999999\", penwidth=\"1.5\"]\n")
+      (dolist (confpkg confpkg--list)
+        (dolist (req (plist-get confpkg :requires))
+          (insert
+           (format "  %S -> %S\n"
+                   (if (symbolp req)
+                       (symbol-name req)
+                     req)
+                   (plist-get confpkg :package))))
+        (dolist (pkg (cl-delete-duplicates
+                      (plist-get confpkg :package-statements)
+                      :test #'equal))
+          (insert
+           (format "  %S -> %S\n"
+                   pkg
+                   (plist-get confpkg :package)))))
+      ;; Doom dependencies
+      (insert "  // Doom
+  \"Doom\" [color=\"#a991f1\", shape=\"circle\", penwidth=\"5\", fontsize=\"26pt\"]
+  node [color=\"#813d9c\"]
+  edge [color=\"#cccccc\"]\n")
+      (dolist (category doom-init)
+        (insert (format "  %1$S [fontsize=\"20pt\"]\n  %1$S -> \"Doom\"\n"
+                        (symbol-name (car category))))
+        (dolist (module (cdr category))
+          (insert (format "  %1$S [label=%2$S]\n  %1$S -> %3$S\n"
+                          (format "%s %s" (car category) module)
+                          (symbol-name module)
+                          (symbol-name (car category))))))
+      (insert "  // Doom module packages
+  node [color=\"#e69055\"]
+  edge [color=\"#888888\"]\n")
+      (dolist (doom-pkg doom-configured-packages)
+        (insert (format "  %1$S [label=\"📦 %1$s\"]\n  %1$S -> \"%2$s %3$s\"\n"
+                        (car doom-pkg)
+                        (cadr doom-pkg)
+                        (cddr doom-pkg))))
+      (insert "  // Configuration of Doom-module-installed packages\n")
+      (dolist (conf-pkgs confpkg-used-doom-pkgs)
+        (dolist (pkg (cdr conf-pkgs))
+          (insert (format "  %S -> %S\n"
+                          pkg (car conf-pkgs)))))
+      (insert "\n}"))))
+#+end_src
+
+To actually apply this, we can run this after ~confpkg-tangle-finalise~ with
+advice.
+
+#+name: schedule-confpkg-create-depmap
+#+begin_src emacs-lisp
+(advice-add 'confpkg-tangle-finalise :after #'confpkg-create-depmap)
+#+end_src
+
+The map is only used when publishing this config (see =misc/config-publishing=).
+It needs Doom's module trees, so a plain =emacs --batch= tangle fails with an
+error, and it expects the ~doom!~ block to be the first form of =init.el=, which
+is not the case here. So both calls stay commented out; uncomment them together
+to build the map.
+
+# #+call: confpkg-create-depmap()
+# #+call: schedule-confpkg-create-depmap()
+
 ** Personal Information
 
 #+call: confpkg()
@@ -1854,7 +2097,7 @@ company                   ; the ultimate code completion backend
 #+begin_src emacs-lisp
 ;;deft                       ; notational velocity for Emacs
 doom                         ; what makes DOOM look the way it does
-doom-dashboard               ; a nifty splash screen for Emacs
+dashboard                    ; a nifty splash screen for Emacs
 ;; doom-quit                    ; DOOM quit-message prompts when you quit Emacs
 ;; emoji                     ; 🙂
 ;;fill-column                ; a `fill-column' indicator
@@ -1872,6 +2115,12 @@ ophints                      ; highlight the region an operation acts on
 (popup                       ; tame sudden yet inevitable temporary windows
  +all                        ; catch all popups that start with an asterix
  +defaults)                  ; default popup rules
+;; Kept off: ultra-scroll would replace the tuned `pixel-scroll-precision-mode'
+;; settings under "Mouse buttons" on laptops.
+;; (:if (and (require 'battery) ; check if a mobile/laptop using the battery as a proxy
+;;           battery-status-function
+;;           (not (equal (alist-get ?L (funcall battery-status-function)) "N/A")))
+;;     smooth-scroll)           ; So smooth you won't believe it's not butter
 (tabs                        ; an tab bar for Emacs
  +centaur-tabs)              ; ... with prettier tabs
 treemacs                     ; a project drawer, like neotree but cooler
@@ -2418,7 +2667,7 @@ We can now pick which flavour of adaptive theming we want at config generation
 time.
 
 #+name: conditional-auto-theme
-#+begin_src emacs-lisp :noweb-ref none :noweb yes :noweb-prefix no
+#+begin_src emacs-lisp :noweb-ref none :noweb no-export :noweb-prefix no
 (cond
  ((and (memq system-type '(gnu gnu/linux gnu/kfreebsd))
        (require 'dbus nil t))
@@ -2441,15 +2690,6 @@ There we go.
 <<conditional-auto-theme()>>
 #+end_src
 
-***** Skipping the default Emacs themes
-
-Now, with the nice selection doom provides there's no reason for me to want the
-defaults.
-
-#+begin_src emacs-lisp
-(delq! t custom-theme-load-path)
-#+end_src
-
 ***** Terminal theme matching
 
 While the theme environment variable is nice for flexibility, when starting
@@ -2458,7 +2698,7 @@ automatically. However, we can check if we're in a terminal and pick a default
 theme colour accordingly.
 
 #+begin_src emacs-lisp
-(declare-function 'xterm-query "xterm")
+(declare-function 'xterm--query "term/xterm")
 
 (defvar term-background-rgb nil
   "A RGB triple corresponding to the current terminal background, if known.")
@@ -2482,30 +2722,48 @@ theme colour accordingly.
   (let (term-shade)
     (when (and (not (display-graphic-p (selected-frame)))
                (not (getenv "DOOM_THEME"))
-               (require 'xterm nil t))
+               ;; With one theme for both shades there is nothing to match.
+               (not (eq doom-theme-dark doom-theme-light))
+               (require 'term/xterm nil t))
       (message "Querying terminal background color")
       (xterm--query "\e]11;?\e\\" '(("\e]11;" . +interpret-term-bg)))
       (when term-background-rgb
         (setq term-shade (if (< (apply #'+ term-background-rgb) (* 0.6 3 65535))
                              'dark 'light))
         (pcase term-shade
-          ('dark (setq doom-theme 'doom-one-light))
-          ('light (setq doom-theme 'doom-one-light)))))
-    (doom-init-theme-h)))
+          ('dark (setq doom-theme doom-theme-dark))
+          ('light (setq doom-theme doom-theme-light)))))
+    (doom-init-theme-h)
+    (when term-shade
+      (set-face-background (if (featurep 'solaire-mode) 'solaire-default-face 'default)
+                           "unspecified-bg" (selected-frame)))))
 #+end_src
+
+Since ~doom-theme-dark~ and ~doom-theme-light~ are both ~doom-one-light~ here, the
+terminal is not queried at all. Querying it would also hand the background over
+to the terminal, which leaves the light theme's dark text on a dark background.
 
 ***** Avoiding race conditions
 
-Lastly, I had some issues with theme race conditions, which seem to be resolved
-by moving =doom-init-theme-h= around. Henrik attempted to help with this in May
-2021 but we didn't manage to pin down the issue. It may be worth periodically
-checking back and seeing if this is still needed. We might as well inject
-~+doom-init-theme-termaware~ while we're at it.
+I experienced some frustrating issues with theme race conditions, which seem to
+be resolved by moving =doom-init-theme-h= around. Henrik attempted to help with
+this in May 2021 but we didn't manage to pin down the issue. It may be worth
+periodically checking back and seeing if this is still needed. We might as well
+inject ~+doom-init-theme-termaware~ while we're at it.
 
 #+begin_src emacs-lisp
 (remove-hook 'window-setup-hook #'doom-init-theme-h)
 (remove-hook 'after-init-hook   #'doom-init-theme-h)
 (add-hook    'after-init-hook   #'+doom-init-theme-termaware 'append)
+#+end_src
+
+***** Skipping the default Emacs themes
+
+Lastly, with the nice selection doom provides there's no reason for me to want
+the defaults.
+
+#+begin_src emacs-lisp
+(delq! t custom-theme-load-path)
 #+end_src
 
 **** Line numbers
@@ -2933,7 +3191,7 @@ the ability to change image too).
 Each plist should have the following properties:
 - :height, the height of the image
 - :min-height, the minimum `frame-height' for image
-- :padding, a `+doom-dashboard-banner-padding' (top . bottom) padding
+- :padding, a `+dashboard-banner-padding' (top . bottom) padding
   specification to apply
 Optionally, each plist may set the following two properties:
 - :template, a non-default template file
@@ -3104,10 +3362,10 @@ in hooks that call functions with arguments."
                 (fancy-splash-filename (car custom-enabled-themes)
                                        fancy-splash-image-template
                                        (plist-get appropriate-size :height)))
-            +doom-dashboard-banner-padding (plist-get appropriate-size :padding)
+            +dashboard-banner-padding (plist-get appropriate-size :padding)
             fancy-splash--last-size appropriate-size
             fancy-splash--last-theme (car custom-enabled-themes))
-      (+doom-dashboard-reload))))
+      (+dashboard-reload))))
 #+end_src
 
 **** ASCII banner
@@ -3117,28 +3375,20 @@ of the graphical one. I'd also like to use something simple for this.
 
 #+begin_src emacs-lisp
 (defun doom-dashboard-draw-ascii-emacs-banner-fn ()
-  (let* ((banner
-          '(",---.,-.-.,---.,---.,---."
-            "|---'| | |,---||    `---."
-            "`---'` ' '`---^`---'`---'"))
-         (longest-line (apply #'max (mapcar #'length banner))))
-    (put-text-property
-     (point)
-     (dolist (line banner (point))
-       (insert (+doom-dashboard--center
-                +doom-dashboard--width
-                (concat
-                 line (make-string (max 0 (- longest-line (length line)))
-                                   32)))
-               "\n"))
-     'face 'doom-dashboard-banner)))
+  (propertize
+   (string-join
+    '(",---.,-.-.,---.,---.,---."
+      "|---'| | |,---||    `---."
+      "`---'` ' '`---^`---'`---'")
+    "\n")
+   'face 'doom-dashboard-banner))
 #+end_src
 
 Now we just need this as Doom's ASCII banner function.
 
 #+begin_src emacs-lisp
 (unless (display-graphic-p) ; for some reason this messes up the graphical splash screen atm
-  (setq +doom-dashboard-ascii-banner-fn #'doom-dashboard-draw-ascii-emacs-banner-fn))
+  (setq +dashboard-ascii-banner-fn #'doom-dashboard-draw-ascii-emacs-banner-fn))
 #+end_src
 
 **** Splash phrases
@@ -3215,13 +3465,13 @@ pick a particular one, so some functions for that would be nice.
   (setq splash-phrase-set
         (nth (random (1- (length splash-phrase-sources)))
              (cl-set-difference (mapcar #'car splash-phrase-sources) (list splash-phrase-set))))
-  (+doom-dashboard-reload t))
+  (+dashboard-reload t))
 
 (defun splash-phrase-select-set ()
   "Select a specific splash phrase set."
   (interactive)
   (setq splash-phrase-set (completing-read "Phrase set: " (mapcar #'car splash-phrase-sources)))
-  (+doom-dashboard-reload t))
+  (+dashboard-reload t))
 #+end_src
 
 If we're going to be selecting phrases from a large list of lines, it could be
@@ -3263,38 +3513,29 @@ lines, re-centre them, and add some whitespace. While we're at it, we may as
 well make it that you can click on the phrase to replace it with new one.
 
 #+begin_src emacs-lisp
-(defun splash-phrase-dashboard-formatted ()
-  "Get a splash phrase, flow it over multiple lines as needed, and fontify it."
-  (mapconcat
-   (lambda (line)
-     (+doom-dashboard--center
-      +doom-dashboard--width
-      (with-temp-buffer
-        (insert-text-button
-         line
-         'action
-         (lambda (_) (+doom-dashboard-reload t))
-         'face 'doom-dashboard-menu-title
-         'mouse-face 'doom-dashboard-menu-title
-         'help-echo "Random phrase"
-         'follow-link t)
-        (buffer-string))))
-   (split-string
-    (with-temp-buffer
-      (insert (splash-phrase))
-      (setq fill-column (min 70 (/ (* 2 (window-width)) 3)))
-      (fill-region (point-min) (point-max))
-      (buffer-string))
-    "\n")
-   "\n"))
-#+end_src
-
-Almost there now, this just needs some centreing and newlines.
-
-#+begin_src emacs-lisp
 (defun splash-phrase-dashboard-insert ()
-  "Insert the splash phrase surrounded by newlines."
-  (insert "\n" (splash-phrase-dashboard-formatted) "\n"))
+  "Insert a splash phrase, flowed over multiple centred lines."
+  (insert "\n")
+  (dolist
+      (line
+       (split-string
+        (with-temp-buffer
+          (insert (splash-phrase))
+          (setq fill-column (min 70 (/ (* 2 (window-width)) 3)))
+          (fill-region (point-min) (point-max))
+          (buffer-string))
+        "\n"))
+    (+dashboard-insert
+     (with-temp-buffer
+       (insert-text-button
+        line
+        'action (lambda (_) (+dashboard-reload t))
+        'face '+dashboard-menu-title
+        'mouse-face '+dashboard-menu-title
+        'help-echo (format "Random %s phrase" splash-phrase-set)
+        'follow-link t)
+       (buffer-string))))
+  (insert "\n"))
 #+end_src
 
 **** Quick actions
@@ -3304,9 +3545,9 @@ As the dashboard is it's own major mode, there is no need to suffer the tyranny
 of unnecessary keystrokes --- we can simply bind common actions to a single key!
 
 #+begin_src emacs-lisp
-(defun +doom-dashboard-setup-modified-keymap ()
-  (setq +doom-dashboard-mode-map (make-sparse-keymap))
-  (map! :map +doom-dashboard-mode-map
+(defun +dashboard-setup-modified-keymap ()
+  (setq +dashboard-mode-map (make-sparse-keymap))
+  (map! :map +dashboard-mode-map
         :desc "Find file" :ng "f" #'find-file
         :desc "Recent files" :ng "r" #'consult-recent-file
         :desc "Config dir" :ng "C" #'doom/open-private-config
@@ -3320,11 +3561,11 @@ of unnecessary keystrokes --- we can simply bind common actions to a single key!
         :desc "Previous buffer" :ng "p" #'previous-buffer
         :desc "Set theme" :ng "t" #'consult-theme
         :desc "Quit" :ng "Q" #'save-buffers-kill-terminal
-        :desc "Show keybindings" :ng "h" (cmd! (which-key-show-keymap '+doom-dashboard-mode-map))))
+        :desc "Show keybindings" :ng "h" (cmd! (which-key-show-keymap '+dashboard-mode-map))))
 
-(add-transient-hook! #'+doom-dashboard-mode (+doom-dashboard-setup-modified-keymap))
-(add-transient-hook! #'+doom-dashboard-mode :append (+doom-dashboard-setup-modified-keymap))
-(add-hook! 'doom-init-ui-hook :append (+doom-dashboard-setup-modified-keymap))
+(add-transient-hook! #'+dashboard-mode (+dashboard-setup-modified-keymap))
+(add-transient-hook! #'+dashboard-mode :append (+dashboard-setup-modified-keymap))
+(add-hook! 'doom-init-ui-hook :append (+dashboard-setup-modified-keymap))
 #+end_src
 
 Unfortunately the show keybindings help doesn't currently work as intended, but
@@ -3332,7 +3573,7 @@ this is still quite nice overall.
 
 Now that the dashboard is so convenient, I'll want to make it easier to get to.
 #+begin_src emacs-lisp
-(map! :leader :desc "Dashboard" "d" #'+doom-dashboard/open)
+(map! :leader :desc "Dashboard" "d" #'+dashboard/open)
 #+end_src
 
 **** Putting it all together
@@ -3342,16 +3583,14 @@ together the desired dashboard from scratch, we just need to re-create the
 benchmark information by itself.
 
 #+begin_src emacs-lisp
-(defun +doom-dashboard-benchmark-line ()
-  "Insert the load time line."
+(defun +dashboard-benchmark-line ()
+  "Insert the load-time line."
   (when doom-init-time
-    (insert
-     "\n\n"
+    (insert "\n\n")
+    (+dashboard-insert
      (propertize
-      (+doom-dashboard--center
-       +doom-dashboard--width
-       (doom-display-benchmark-h 'return))
-      'face 'doom-dashboard-loaded))))
+      (doom-display-benchmark-h 'return)
+      'face '+dashboard-loaded))))
 #+end_src
 
 With ~doom-display-benchmark-h~ displayed here, I don't see the need for it to be
@@ -3361,7 +3600,7 @@ shown in the minibuffer as well.
 (remove-hook 'doom-after-init-hook #'doom-display-benchmark-h)
 #+end_src
 
-Now we can create the desired dashboard by setting ~+doom-dashboard-functions~ to
+Now we can create the desired dashboard by setting ~+dashboard-functions~ to
 just have:
 + The "widget banner" (splash image)
 + The benchmark line
@@ -3371,9 +3610,9 @@ This gets rid of two segments I'm not particularly interested in seeing
 + The footer (github link)
 
 #+begin_src emacs-lisp
-(setq +doom-dashboard-functions
-      (list #'doom-dashboard-widget-banner
-            #'+doom-dashboard-benchmark-line
+(setq +dashboard-functions
+      (list #'+dashboard-widget-banner
+            #'+dashboard-benchmark-line
             #'splash-phrase-dashboard-insert))
 #+end_src
 
@@ -3381,36 +3620,43 @@ At this point there are just a few minor tweaks I'd still like to make to the
 dashboard.
 
 #+begin_src emacs-lisp
-(defun +doom-dashboard-tweak (&optional _)
-  (with-current-buffer (get-buffer +doom-dashboard-name)
+(defun +dashboard-tweak (&optional _)
+  (with-current-buffer (get-buffer +dashboard-name)
     (setq-local line-spacing 0.2
                 mode-line-format nil
                 mode-name ""
                 ;; evil-normal-state-cursor (list nil)
-)))
+                )
+    (when (fboundp 'hl-line-mode)
+      (hl-line-mode -1))
+    ;; (unless (memq 'doom-modeline-time (mapcar #'car face-remapping-alist))
+    ;;   (face-remap-add-relative
+    ;;    'doom-modeline-time
+    ;;    '(mode-line-emphasis bold)))
+    ))
 #+end_src
 
 Now we can just add this as a mode hook.
 
 #+begin_src emacs-lisp
-(add-hook '+doom-dashboard-mode-hook #'+doom-dashboard-tweak)
+(add-hook '+dashboard-mode-hook #'+dashboard-tweak)
 #+end_src
 
 Unfortunately, the initialisation of =doom-modeline= interferes with the set
 ~mode-line-format~ value. To get around this, we can re-apply
-~+doom-dashboard-tweak~ as a slightly late init hook, after =doom-modeline= has been
+~+dashboard-tweak~ as a slightly late init hook, after =doom-modeline= has been
 loaded.
 
 #+begin_src emacs-lisp
-(add-hook 'doom-after-init-hook #'+doom-dashboard-tweak 1)
+(add-hook 'doom-after-init-hook #'+dashboard-tweak 1)
 #+end_src
 
 Lastly, with the buffer name being shown in the frame title thanks to some [[Window title][other
 configuration]], we might as well display something a bit prettier than =*doom*=.
 
 #+begin_src emacs-lisp
-(setq +doom-dashboard-name "► Doom"
-      doom-fallback-buffer-name +doom-dashboard-name)
+(setq +dashboard-name "► Doom"
+      doom-fallback-buffer-name +dashboard-name)
 #+end_src
 
 The end result is a minimal but rather nice splash screen.
@@ -3590,7 +3836,7 @@ I prefer the dashboard, so let's ensure that's always switched to in new frames.
   (add-hook 'emacs-startup-hook #'greedily-do-daemon-setup)
   (add-hook! 'server-after-make-frame-hook
     (unless (string-match-p "\\*draft\\|\\*stdin\\|emacs-everywhere" (buffer-name))
-      (switch-to-buffer +doom-dashboard-name))))
+      (switch-to-buffer +dashboard-name))))
 #+end_src
 
 *** Emacs client wrapper
@@ -5414,7 +5660,7 @@ in ~:init~, and the segment function itself is autoloaded.
   :defer t
   :init
   (after! doom-modeline
-    (add-to-list 'doom-modeline-fn-alist
+    (add-to-list 'doom-modeline--fn-alist
                  (cons 'media-player #'doom-modeline-segment--media-player)))
   :config
   (defun +single-fullscreen-window-p ()
@@ -5749,6 +5995,26 @@ than Objective-C. As such, it'll be switching the icon associated with =.m=.
   (when-let ((matlab-icon (assoc "matlab" nerd-icons-extension-icon-alist)))
     (setcdr (assoc "m" nerd-icons-extension-icon-alist)
             (cdr matlab-icon))))
+#+end_src
+
+*** Rainbow delimiters
+
+#+call: confpkg("!Pkg Rainbow Delimiters")
+
+Some people like them, others don't. Personally, I'm a fan.
+
+#+begin_src emacs-lisp :tangle packages.el
+(package! rainbow-delimiters)
+#+end_src
+
+We'll just cap the depth a bit, and add it as a hook to the modes I appreciate
+it in.
+
+#+begin_src emacs-lisp
+(use-package! rainbow-delimiters
+  :hook (prog-mode . rainbow-delimiters-mode)
+  :config
+  (setq rainbow-delimiters-max-face-count 4))
 #+end_src
 
 *** Prettier page breaks
@@ -6354,11 +6620,6 @@ The return value is a string."
         (setq xkcd-alt alt)
         (message "%s" title))))
 
-  (defconst +xkcd-db--sqlite-available-p
-    (with-demoted-errors "+org-xkcd initialization: %S"
-      (emacsql-sqlite-ensure-binary)
-      t))
-
   (defvar +xkcd-db--connection (make-hash-table :test #'equal)
     "Database connection to +org-xkcd database.")
 
@@ -6399,8 +6660,7 @@ Performs a database upgrade when required."
       (let* ((db-file (+xkcd-db--get))
              (init-db (not (file-exists-p db-file))))
         (make-directory (file-name-directory db-file) t)
-        (let ((conn (emacsql-sqlite db-file)))
-          (set-process-query-on-exit-flag (emacsql-process conn) nil)
+        (let ((conn (emacsql-sqlite-open db-file)))
           (puthash (file-truename xkcd-cache-dir)
                    conn
                    +xkcd-db--connection)
@@ -12581,7 +12841,7 @@ Looks at INFO to find the accent option and document title."
              shades))))
 
 (org-export-update-features 'latex
-  (accent-colour :snippet org-latex-accent-colours))
+  (accent-colour :snippet org-latex-accent-colours :order -1))
 #+end_src
 
 **** Class templates
@@ -12690,10 +12950,15 @@ of colour, with a little colour in the TOC too.
 \renewcommand\sectionformat{\llap{\color{accentlight}\thesection\autodot\enskip}}
 \renewcommand\subsectionformat{\llap{\color{accentlight}\thesubsection\autodot\enskip}}
 \renewcommand\subsubsectionformat{\llap{\color{accentlight}\thesubsubsection\autodot\enskip}}
-\addtokomafont{sectionentry}{\color{accent}}
+\makeatletter
+\@ifundefined{scr@fnt@sectionentry}{}{\addtokomafont{sectionentry}{\color{accent}}}
+\@ifundefined{scr@fnt@chapterentry}{}{\addtokomafont{chapterentry}{\color{accent}}}
+\makeatother
 \addtokomafont{title}{\color{accentdark}}
 \addtokomafont{author}{\color{accentdark}}
 \addtokomafont{date}{\color{accent}}
+\addtokomafont{disposition}{\color{accentdark}}
+\addtokomafont{pagenumber}{\color{accent}}
 #+end_src
 
 Captions could do with a bit of tweaking such that
@@ -13698,17 +13963,19 @@ This will accomplish the following:
 }
 
 \cs_new:Npn \cover_print_date:n #1
-  {\exp_args:Ne \cover_print_date_aux:n {#1}}
+  {\tl_if_blank:nTF {#1} {} {\cover_print_date_aux:n {#1}}}
 
+\str_new:N \l_cover_date_str
 \cs_new:Npn \cover_print_date_aux:n #1 {%
+  \str_set:Nn \l_cover_date_str {#1}
   \bool_if:nTF
-    {\int_compare_p:n {\str_count:n {#1} = 10} &&
-     \str_if_eq_p:ee {\str_item:nn {#1} {5}} {-} &&
-     \str_if_eq_p:ee {\str_item:nn {#1} {8}} {-}}
+    {\int_compare_p:n {\str_count:N \l_cover_date_str = 10} &&
+     \str_if_eq_p:ee {\str_item:Nn \l_cover_date_str {5}} {-} &&
+     \str_if_eq_p:ee {\str_item:Nn \l_cover_date_str {8}} {-}}
     {\exp_args:Nee \cover_date_format:nnn
-        {\str_range:nnn {#1} {1} {4}}
-        {\str_range:nnn {#1} {6} {7}}
-        {\str_range:nnn {#1} {9} {10}}}
+        {\str_range:Nnn \l_cover_date_str {1} {4}}
+        {\str_range:Nnn \l_cover_date_str {6} {7}}
+        {\str_range:Nnn \l_cover_date_str {9} {10}}}
     {#1}
 }
 
@@ -15145,7 +15412,7 @@ Then let's bind the content to a function, and define some nice helpers.
 Let's enhance ~TeX-fold-math~ a bit
 #+begin_src emacs-lisp
 (after! latex
-  (setcar (assoc "⋆" LaTeX-fold-math-spec-list) "★")) ;; make \star bigger
+  (setcar (car (rassoc '(("star")) LaTeX-fold-math-spec-list)) "★")) ;; make \star bigger
 
 (setq TeX-fold-math-spec-list
       `(;; missing/better symbols
