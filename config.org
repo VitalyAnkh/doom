@@ -1564,8 +1564,10 @@ advice.
 The map is only used when publishing this config (see =misc/config-publishing=).
 It needs Doom's module trees, so a plain =emacs --batch= tangle fails with an
 error, and it expects the ~doom!~ block to be the first form of =init.el=, which
-is not the case here. So both calls stay commented out; uncomment them together
-to build the map.
+is not the case here. So both calls stay commented out. Uncommenting them is not
+enough to build the map: first make ~confpkg-create-depmap~ find the ~doom!~
+form in =init.el= instead of reading its first form, then tangle with Doom
+loaded (as =doom sync= does), so that ~doom-module-load-path~ is set.
 
 # #+call: confpkg-create-depmap()
 # #+call: schedule-confpkg-create-depmap()
