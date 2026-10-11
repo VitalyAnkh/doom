@@ -6056,8 +6056,10 @@ the width variable into an alias for ~fill-column~.
   :hook (prog-mode . page-break-lines-mode)
   :init
   (autoload 'turn-on-page-break-lines-mode "page-break-lines")
-  :config
+  ;; Before the package defines the variable; aliasing it afterwards warns
+  ;; that the alias overwrites its value.
   (defvaralias 'page-break-lines-max-width 'fill-column)
+  :config
   (defun +evil-forward-page ()
     "Call `forward-page', such that it works as intended with evil-mode."
     (interactive)
