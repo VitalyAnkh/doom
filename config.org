@@ -3654,8 +3654,10 @@ loaded.
 
 Lastly, with the buffer name being shown in the frame title thanks to some [[Window title][other
 configuration]], we might as well display something a bit prettier than =*doom*=.
+Doom's dashboard module switches to this buffer as soon as it loads, before this
+configuration runs, so the name is set in =init.el=.
 
-#+begin_src emacs-lisp
+#+begin_src emacs-lisp :tangle "init.el" :noweb-ref none
 (setq +dashboard-name "► Doom"
       doom-fallback-buffer-name +dashboard-name)
 #+end_src
