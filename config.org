@@ -15716,6 +15716,8 @@ With Emacs 29.4
 
 ** Emacs Lisp
 
+#+call: confpkg()
+
 Emacs 31 introduced semantic highlighting for Emacs Lisp, which uses code
 analysis to fontify local variables, functions, and macros more accurately than
 the regexp-based rules alone. It's opt-in, so let's opt in.
