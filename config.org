@@ -1763,13 +1763,24 @@ When using a device with a battery, it would be nice to display battery
  in =battery.el=, it seems like the ~?L~ key is consistently =N/A= when there is no
  battery, so we'll test on that.
 
+Since Emacs 31, the UPower backend can update the mode line on power events
+instead of polling, and native compilation can be held off while on battery
+power. Both are worth having whenever a battery is present.
+
 #+name: battery-status-setup
 #+begin_src emacs-lisp :noweb-ref none
 ;; (require 'battery)
 ;; (if (and battery-status-function
 ;;          (not (equal (alist-get ?L (funcall battery-status-function))
 ;;                      "N/A")))
-;;     (prin1-to-string `(display-battery-mode 1))
+;;     (mapconcat
+;;      #'prin1-to-string
+;;      (delq nil
+;;            (list '(display-battery-mode 1)
+;;                  (when (eq battery-status-function #'battery-upower)
+;;                    '(setq battery-update-interval nil))
+;;                  '(setq native-comp-async-on-battery-power nil)))
+;;      "\n")
 ;;   "")
 #+end_src
 
@@ -1810,14 +1821,15 @@ setting, and load it if it exists.
 *** Windows
 
 Window rotation is nice, and can be found under =SPC w r= and =SPC w R=.
-/Layout/ rotation is also nice though. Let's stash this under =SPC w SPC=, inspired
-by Tmux's use of =C-b SPC= to rotate windows.
+/Layout/ rotation is also nice though, and as of Emacs 31 it's built in via
+~window-layout-rotate-clockwise~ and friends. Let's stash this under =SPC w SPC=,
+inspired by Tmux's use of =C-b SPC= to rotate windows.
 
 We could also do with adding the missing arrow-key variants of the window
 navigation/swapping commands.
 #+begin_src emacs-lisp
 ;; (map! :map evil-window-map
-;;       "SPC" #'rotate-layout
+;;       "SPC" #'window-layout-rotate-clockwise
 ;;       ;; Navigation
 ;;       "<left>"     #'evil-window-left
 ;;       "<down>"     #'evil-window-down
@@ -2597,9 +2609,23 @@ to follow it. Thanks to the continued expansion of the =xdg-desktop-portal=
 protocols, we can read this from D-Bus on most systems. We can even watch for
 changes to boot.
 
+Loading =dbus.el= takes ~60ms though, so we read the initial value with
+=busctl= and only load it to watch for changes once Emacs is idle.
+
 #+name: auto-theme-xdg
 #+begin_src emacs-lisp :noweb-ref none
-(require 'dbus)
+(defun +doom-theme--read-system ()
+  "Return the xdg-desktop-portal color-scheme number, or nil if unavailable."
+  (with-temp-buffer
+    (and (executable-find "busctl")
+         (eq 0 (call-process
+                "busctl" nil t nil "--user" "--timeout=1" "call"
+                "org.freedesktop.portal.Desktop" "/org/freedesktop/portal/desktop"
+                "org.freedesktop.portal.Settings" "Read"
+                "ss" "org.freedesktop.appearance" "color-scheme"))
+         (progn (goto-char (point-min))
+                (re-search-forward "u \\([0-9]+\\)" nil t))
+         (string-to-number (match-string 1)))))
 
 (defun +doom-theme--from-system (system-theme)
   "Pick a doom theme based on the SYSTEM-THEME number."
@@ -2623,22 +2649,18 @@ changes to boot.
 
 (when (and (display-graphic-p (selected-frame))
            (not (getenv "DOOM_THEME")))
-  (let ((system-theme
-         (caar
-          (ignore-errors
-            (dbus-call-method
-             :session
-             "org.freedesktop.portal.Desktop" "/org/freedesktop/portal/desktop"
-             "org.freedesktop.portal.Settings" "Read"
-             "org.freedesktop.appearance" "color-scheme")))))
-    (setq doom-theme (+doom-theme--from-system system-theme)))
-  (dbus-register-signal
-   :session
-   "org.freedesktop.portal.Desktop"
-   "/org/freedesktop/portal/desktop"
-   "org.freedesktop.portal.Settings"
-   "SettingChanged"
-   #'+doom-theme--dbus-update))
+  (setq doom-theme (+doom-theme--from-system (+doom-theme--read-system)))
+  (run-with-idle-timer
+   1 nil
+   (lambda ()
+     (require 'dbus)
+     (dbus-register-signal
+      :session
+      "org.freedesktop.portal.Desktop"
+      "/org/freedesktop/portal/desktop"
+      "org.freedesktop.portal.Settings"
+      "SettingChanged"
+      #'+doom-theme--dbus-update))))
 #+end_src
 
 On MacOS we can also check the system theme, and there is a convenient
@@ -3749,7 +3771,7 @@ I'd like to have just the buffer name, then if applicable the project folder
               (subst-char-in-string ?_ ?\s buffer-file-name))
            "%b"))
         (:eval
-         (when-let ((project-name (and (featurep 'projectile) (projectile-project-name))))
+         (when-let* ((project-name (and (featurep 'projectile) (projectile-project-name))))
            (unless (string= "-" project-name)
              (format (if (buffer-modified-p)  " ◉ %s" "  ●  %s") project-name))))))
 #+end_src
@@ -3772,7 +3794,7 @@ Wants=gpg-agent.service
 [Service]
 Type=forking
 ExecStart=zsh -c 'emacs --daemon && emacsclient -c --eval "(delete-frame)"'
-ExecStop=/usr/bin/emacsclient --no-wait --eval "(progn (setq kill-emacs-hook nil) (kill emacs))"
+ExecStop=/usr/bin/emacsclient --no-wait --eval "(progn (setq kill-emacs-hook nil) (kill-emacs))"
 Environment=COLORTERM=truecolor
 Restart=on-failure
 
@@ -3998,7 +4020,7 @@ string. Note that this does not currently expand nested noweb references.
 ;; NAME is the name of the source block to grab.
 ;; PRE is a string to prepend to the content of the block.
 ;; POST is a string to append to the content of the block.
-(if-let ((block-pos (org-babel-find-named-block name))
+(if-let* ((block-pos (org-babel-find-named-block name))
          (block (org-element-at-point block-pos)))
     (format "%S" (concat pre (string-trim (org-element-property :value block)) post))
   ;; look for :noweb-ref matches
@@ -4191,7 +4213,7 @@ Doom module.
 ;; (use-package! emacs-everywhere
 ;;   :if (daemonp)
 ;;   :config
-;;   (require 'spell-fu)
+;;   (require 'jinx)
 ;;   (setq emacs-everywhere-major-mode-function #'org-mode
 ;;         emacs-everywhere-frame-name-format "Edit ∷ %s — %s")
 ;;   (defadvice! emacs-everywhere-raise-frame ()
@@ -4923,7 +4945,7 @@ One little thing I want to add is some per-project commit message templates.
 #+begin_src emacs-lisp
 (defun +magit-fill-in-commit-template ()
   "Insert template from `+magit-fill-in-commit-template' if applicable."
-  (when-let ((template (and (save-excursion (goto-char (point-min)) (string-match-p "\\`\\s-*$" (thing-at-point 'line)))
+  (when-let* ((template (and (save-excursion (goto-char (point-min)) (string-match-p "\\`\\s-*$" (thing-at-point 'line)))
                             (cdr (assoc (file-name-base (directory-file-name (magit-toplevel)))
                                         +magit-project-commit-templates-alist)))))
     (goto-char (point-min))
@@ -5467,10 +5489,11 @@ From the =:core packages= module.
 #+end_quote
 
 #+begin_src emacs-lisp
-(sp-local-pair
- '(org-mode)
- "<<" ">>"
- :actions '(insert))
+(after! smartparens
+  (sp-local-pair
+   '(org-mode)
+   "<<" ">>"
+   :actions '(insert)))
 #+end_src
 
 ** Visuals
@@ -5926,9 +5949,9 @@ shadow)=, but I don't like that.
   (defadvice! +marginalia--anotate-local-file-colorful (cand)
     "Just a more colourful version of `marginalia--anotate-local-file'."
     :override #'marginalia--annotate-local-file
-    (when-let (attrs (file-attributes (substitute-in-file-name
-                                       (marginalia--full-candidate cand))
-                                      'integer))
+    (when-let* ((attrs (file-attributes (substitute-in-file-name
+                                        (marginalia--full-candidate cand))
+                                       'integer)))
       (marginalia--fields
        ((marginalia--file-owner attrs)
         :width 12 :face 'marginalia-file-owner)
@@ -5947,12 +5970,22 @@ shadow)=, but I don't like that.
       ;; 1 - log(3 + 1/(days + 1)) % grey
       (propertize (marginalia--time time) 'face (list :foreground color))))
 
+  (defconst +marginalia-file-size-pivot-bytes (* 10 1024 1024)
+    "File size coloured orange, between the green and red extremes.")
+
+  (defconst +marginalia-file-size-red-bytes (* 1024 1024 1024)
+    "File size at which the size colour saturates to red.")
+
   (defun +marginalia-file-size-colorful (size)
-    (let* ((size-index (/ (log (+ 1 size)) 7.0))
-           (color (if (< size-index 10000000) ; 10m
-                      (doom-blend 'orange 'green size-index)
-                    (doom-blend 'red 'orange (- size-index 1)))))
-      (propertize (file-size-human-readable size) 'face (list :foreground color)))))
+    (let* ((orange (log +marginalia-file-size-pivot-bytes))
+           (color (if (< size +marginalia-file-size-pivot-bytes)
+                      (doom-blend 'orange 'green (/ (log (+ 1 size)) orange))
+                    (doom-blend 'red 'orange
+                                (min 1.0 (/ (- (log size) orange)
+                                            (- (log +marginalia-file-size-red-bytes)
+                                               orange)))))))
+      (propertize (file-size-human-readable size)
+                  'face (list :foreground color)))))
 #+end_src
 
 *** Centaur Tabs
@@ -6001,7 +6034,7 @@ than Objective-C. As such, it'll be switching the icon associated with =.m=.
 
 #+begin_src emacs-lisp
 (after! nerd-icons
-  (when-let ((matlab-icon (assoc "matlab" nerd-icons-extension-icon-alist)))
+  (when-let* ((matlab-icon (assoc "matlab" nerd-icons-extension-icon-alist)))
     (setcdr (assoc "m" nerd-icons-extension-icon-alist)
             (cdr matlab-icon))))
 #+end_src
@@ -6687,7 +6720,7 @@ SQL can be either the emacsql vector representation, or a string."
       (apply #'emacsql (+xkcd-db) sql args)))
 
   (defun +xkcd-db-read (num)
-    (when-let ((res
+    (when-let* ((res
                 (car (+xkcd-db-query [:select * :from xkcds
                                       :where (= num $s1)]
                                      num
@@ -8395,7 +8428,7 @@ We also want to define ~mu4e-compose-from-mailto~.
          (subject (or (cadr (assoc "subject" mailto)) ""))
          (body (cadr (assoc "body" mailto)))
          (headers (-filter (lambda (spec) (not (-contains-p '("to" "subject" "body") (car spec)))) mailto)))
-    (when-let ((mu4e-main (get-buffer mu4e-main-buffer-name)))
+    (when-let* ((mu4e-main (get-buffer mu4e-main-buffer-name)))
       (switch-to-buffer mu4e-main))
     (mu4e~compose-mail to subject headers)
     (when body
@@ -8572,7 +8605,7 @@ Now we just need a function which will add such a header to a buffer
 (defun +mu4e-insert-woof-header ()
   "Insert an X-Woof header into the current message."
   (interactive)
-  (when-let ((header (+mu4e-get-woof-header)))
+  (when-let* ((header (+mu4e-get-woof-header)))
     (save-excursion
       (goto-char (point-min))
       (search-forward "--text follows this line--")
@@ -8909,7 +8942,7 @@ Programming in Emacs relys on =LSP=: Language Server Protocol. But the lsp clien
                (not (functionp 'json-rpc-connection))  ;; native json-rpc
                (executable-find "emacs-lsp-booster"))
           (progn
-            (when-let ((command-from-exec-path (executable-find (car orig-result))))  ;; resolve command from exec-path (in case not found in $PATH)
+            (when-let* ((command-from-exec-path (executable-find (car orig-result))))  ;; resolve command from exec-path (in case not found in $PATH)
               (setcar orig-result command-from-exec-path))
             (message "Using emacs-lsp-booster for %s!" orig-result)
             (cons "emacs-lsp-booster" orig-result))
@@ -9646,14 +9679,6 @@ and Minad's lovely =org-modern= goes a long way in this regard.
   (custom-set-faces! '(org-modern-statistics :inherit org-checkbox-statistics-todo)))
 #+end_src
 
-Since =org-modern='s tag face supplants Org's tag face, we need to adjust the
-spell-check face ignore list
-
-#+begin_src emacs-lisp
-(after! spell-fu
-  (cl-pushnew 'org-modern-tag (alist-get 'org-mode +spell-excluded-faces-alist)))
-#+end_src
-
 ***** Emphasis markers
 
 #+call: confpkg("!Pkg org-appear")
@@ -9723,7 +9748,7 @@ recognising the pgtk window system]].
 ;;   :config
 ;;   (setq org-babel-julia-command-arguments
 ;;         `("--sysimage"
-;;           ,(when-let ((img "~/.local/lib/julia.so")
+;;           ,(when-let* ((img "~/.local/lib/julia.so")
 ;;                       (exists? (file-exists-p img)))
 ;;              (expand-file-name img))
 ;;           "--threads"
@@ -12150,7 +12175,7 @@ Lastly, let's pile on some metadata. This gives my pages nice embeds.
             (format-time-string
              "%FT%T%z"
              (or
-              (when-let ((date-str (cadar (org-collect-keywords '("DATE")))))
+              (when-let* ((date-str (cadar (org-collect-keywords '("DATE")))))
                 (unless (string= date-str (format-time-string "%F"))
                   (ignore-errors (encode-time (org-parse-time-string date-str)))))
               (if buffer-file-name
@@ -12830,7 +12855,7 @@ VALUE may be t/nil (from the defvar default), or a string from the keyword."
           (guard (string-match-p "\\`[0-9]+\\(?:\\.[0-9]*\\)?\\'" value)))
      (cons (* 2 float-pi (/ (string-to-number value) 360.0)) 1.0))
     ((pred stringp)
-     (if-let ((rgb (color-name-to-rgb value)))
+     (if-let* ((rgb (color-name-to-rgb value)))
          (let* ((lab (apply #'color-srgb-to-oklab rgb))
                 (l (car lab))
                 (chroma (sqrt (+ (* (cadr lab) (cadr lab))
@@ -14924,7 +14949,7 @@ export to a PDF.
                         package))
                     packages)))
 
-(if-let (((executable-find "kpsewhich"))
+(if-let* (((executable-find "kpsewhich"))
          (missing-pkgs (check-for-latex-packages org-required-latex-packages)))
     (concat
      (pp-to-string `(setq org-required-latex-packages ',org-required-latex-packages))
@@ -14940,7 +14965,7 @@ export to a PDF.
       '(defun +org-warn-about-missing-latex-packages (&rest _)
          (message "Checking for missing LaTeX packages...")
          (sleep-for 0.4)
-         (if-let (missing-pkgs (check-for-latex-packages org-required-latex-packages))
+         (if-let* ((missing-pkgs (check-for-latex-packages org-required-latex-packages)))
              (message "%s You are missing the following LaTeX packages: %s."
                       (propertize "Warning!" 'face '(bold warning))
                       (mapconcat (lambda (pkg) (propertize pkg 'face 'font-lock-variable-name-face))
@@ -15689,6 +15714,16 @@ With Emacs 29.4
     (fmakunbound 'ConTeXt-mode)))
 #+end_src
 
+** Emacs Lisp
+
+Emacs 31 introduced semantic highlighting for Emacs Lisp, which uses code
+analysis to fontify local variables, functions, and macros more accurately than
+the regexp-based rules alone. It's opt-in, so let's opt in.
+
+#+begin_src emacs-lisp
+(setq elisp-fontify-semantically t)
+#+end_src
+
 ** Python
 
 Since I'm using =mypyls=, as suggested in [[file:~/.config/emacs/modules/lang/python/README.org::*Language Server Protocol Support][:lang python LSP support]] I'll tweak the
@@ -15731,8 +15766,7 @@ I've integrated this into a little package, =pdftotext.el=.
 ;; (package! pdftotext :recipe (:host github :repo "tecosaur/pdftotext"))
 #+end_src
 
-The output can be slightly nicer without spelling errors, and with prettier page
-feeds (=^L= by default).
+The output can be slightly nicer with prettier page feeds (=^L= by default).
 
 This is very nice, now we just need to associate it with =.pdf= files, and make
 sure =pdf-tools= doesn't take priority.
@@ -15741,14 +15775,14 @@ Lastly, whenever Emacs is non-graphical (i.e. a TUI), we want to use this by def
 
 #+begin_src emacs-lisp
 ;; (use-package! pdftotext
+;;   :defer t
 ;;   :init
 ;;   (unless (display-graphic-p)
 ;;     (add-to-list 'auto-mode-alist '("\\.[pP][dD][fF]\\'" . pdftotext-mode))
-;;     (add-to-list 'magic-mode-alist '("%PDF" . pdftotext-mode)))
+;;     (add-to-list 'magic-mode-alist '("%PDF" . pdftotext-mode))
+;;     (after! pdf-tools (pdftotext-install)))
 ;;   :config
-;;   (unless (display-graphic-p) (after! pdf-tools (pdftotext-install)))
 ;;   ;; For prettyness
-;;   (add-hook 'pdftotext-mode-hook #'spell-fu-mode-disable)
 ;;   (add-hook 'pdftotext-mode-hook (lambda () (page-break-lines-mode 1)))
 ;;   ;; I have no idea why this is needed
 ;;   (map! :map pdftotext-mode-map
@@ -15945,7 +15979,7 @@ falls back to `text-mode`."
     (walk-windows
      (lambda (window)
        (with-selected-window window
-         (when-let ((pdf (buffer-file-name)))
+         (when-let* ((pdf (buffer-file-name)))
            (when (and (string-match-p (rx ".pdf" eos) pdf)
                       (file-exists-p (concat (file-name-sans-extension pdf) ".typ"))
                       (not (buffer-modified-p))
