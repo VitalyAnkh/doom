@@ -2791,7 +2791,7 @@ Lastly, with the nice selection doom provides there's no reason for me to want
 the defaults.
 
 #+begin_src emacs-lisp
-(delq! t custom-theme-load-path)
+(cl-callf2 delq t custom-theme-load-path)
 #+end_src
 
 **** Line numbers
@@ -4247,11 +4247,10 @@ let's change that, and do a few other similar tweaks while we're at it.
 #+begin_src emacs-lisp
 (setq which-key-allow-multiple-replacements t)
 (after! which-key
-  (pushnew!
-   which-key-replacement-alist
-   '(("" . "\\`+?evil[-:]?\\(?:a-\\)?\\(.*\\)") . (nil . "◂\\1"))
-   '(("\\`g s" . "\\`evilem--?motion-\\(.*\\)") . (nil . "◃\\1"))
-   ))
+  (dolist (replacement
+           '((("" . "\\`+?evil[-:]?\\(?:a-\\)?\\(.*\\)") . (nil . "◂\\1"))
+             (("\\`g s" . "\\`evilem--?motion-\\(.*\\)") . (nil . "◃\\1"))))
+    (cl-pushnew replacement which-key-replacement-alist :test #'equal)))
 #+end_src
 
 #+attr_html: :class invertible :alt Whichkey triggered on an evil motion
@@ -5365,10 +5364,10 @@ That's no problem though, we just need to help TRAMP find them.
 
 #+begin_src emacs-lisp
 (after! tramp
-  (appendq! tramp-remote-path
-            '("~/.guix-profile/bin" "~/.guix-profile/sbin"
-              "/run/current-system/profile/bin"
-              "/run/current-system/profile/sbin")))
+  (cl-callf append tramp-remote-path
+    '("~/.guix-profile/bin" "~/.guix-profile/sbin"
+      "/run/current-system/profile/bin"
+      "/run/current-system/profile/sbin")))
 #+end_src
 
 *** Auto activating snippets
@@ -5868,7 +5867,7 @@ subsequent face definition). This was created for writeroom mode.
 (autoload #'mixed-pitch-serif-mode "mixed-pitch"
   "Change the default face of the current buffer to a serifed variable pitch, while keeping some faces fixed pitch." t)
 
-(setq! variable-pitch-serif-font (font-spec :family "Alegreya" :size 27))
+(setopt variable-pitch-serif-font (font-spec :family "Alegreya" :size 27))
 
 (after! mixed-pitch
   (setq mixed-pitch-set-height t)
@@ -6179,13 +6178,13 @@ tweaks. Namely:
         (org-modern-mode -1)
         (org-modern-mode 1))
       (when +zen--original-org-indent-mode-p (org-indent-mode 1))))
-  (pushnew! writeroom--local-variables
-            'display-line-numbers
-            'visual-fill-column-width
-            'org-adapt-indentation
-            'org-modern-mode
-            'org-modern-star
-            'org-modern-hide-stars)
+  (dolist (var '(display-line-numbers
+                 visual-fill-column-width
+                 org-adapt-indentation
+                 org-modern-mode
+                 org-modern-star
+                 org-modern-hide-stars))
+    (cl-pushnew var writeroom--local-variables :test #'equal))
   (add-hook 'writeroom-mode-enable-hook #'+zen-prose-org-h)
   (add-hook 'writeroom-mode-disable-hook #'+zen-nonprose-org-h))
 #+end_src
@@ -6374,13 +6373,13 @@ Some lifesaver key bindings for ~Dirvish~ and ~Meow~. Doom doesn't add these key
   ;; (add-hook 'dired-mode-hook 'vr-set-font-for-mode)
   ;; (add-hook 'dired-mode-hook 'vr-buffer-face-mode-small)
 
-  (setq! dirvish-quick-access-entries
-         `(("h" "~/"                          "Home")
-           ("e" ,user-emacs-directory         "Emacs user directory")
-           ("c" "~/projects/dev/"             "Code")
-           ("d" "~/Downloads/"                "Downloads")
-           ("m" "/mnt/"                       "Mounted drives")
-           ("t" "~/.local/share/Trash/files/" "Trash"))))
+  (setopt dirvish-quick-access-entries
+          `(("h" "~/"                          "Home")
+            ("e" ,user-emacs-directory         "Emacs user directory")
+            ("c" "~/projects/dev/"             "Code")
+            ("d" "~/Downloads/"                "Downloads")
+            ("m" "/mnt/"                       "Mounted drives")
+            ("t" "~/.local/share/Trash/files/" "Trash"))))
 #+end_src
 
 *** Visual fill column
@@ -8324,13 +8323,13 @@ few more visual tweaks, we'll tweak the headers a bit
              '(:name "Yesterday's messages" :query "date:2d..1d" :key ?y) t)
 
 (defvar +mu4e-header--folder-colors nil)
-(appendq! mu4e-header-info-custom
-          '((:folder .
-             (:name "Folder" :shortname "Folder" :help "Lowest level folder" :function
-              (lambda (msg)
-                (+mu4e-colorize-str
-                 (replace-regexp-in-string "\\`.*/" "" (mu4e-message-field msg :maildir))
-                 '+mu4e-header--folder-colors))))))
+(cl-callf append mu4e-header-info-custom
+  '((:folder .
+     (:name "Folder" :shortname "Folder" :help "Lowest level folder" :function
+      (lambda (msg)
+        (+mu4e-colorize-str
+         (replace-regexp-in-string "\\`.*/" "" (mu4e-message-field msg :maildir))
+         '+mu4e-header--folder-colors))))))
 #+end_src
 
 Among the flags mu4e displays is the "personal address" flag, for messages sent
@@ -11338,20 +11337,20 @@ tokens which we'd like to prettify that aren't covered by =org-modern= or any
 other settings.
 
 #+begin_src emacs-lisp
-(appendq! +ligatures-extra-symbols
-          (list :list_property "∷"
-                :em_dash       "—"
-                :ellipses      "…"
-                :arrow_right   "→"
-                :arrow_left    "←"
-                :arrow_lr      "↔"
-                :properties    "⚙"
-                :end           "∎"
-                :priority_a    #("⚑" 0 1 (face nerd-icons-red))
-                :priority_b    #("⬆" 0 1 (face nerd-icons-orange))
-                :priority_c    #("■" 0 1 (face nerd-icons-yellow))
-                :priority_d    #("⬇" 0 1 (face nerd-icons-green))
-                :priority_e    #("❓" 0 1 (face nerd-icons-blue))))
+(cl-callf append +ligatures-extra-symbols
+  (list :list_property "∷"
+        :em_dash       "—"
+        :ellipses      "…"
+        :arrow_right   "→"
+        :arrow_left    "←"
+        :arrow_lr      "↔"
+        :properties    "⚙"
+        :end           "∎"
+        :priority_a    #("⚑" 0 1 (face nerd-icons-red))
+        :priority_b    #("⬆" 0 1 (face nerd-icons-orange))
+        :priority_c    #("■" 0 1 (face nerd-icons-yellow))
+        :priority_d    #("⬇" 0 1 (face nerd-icons-green))
+        :priority_e    #("❓" 0 1 (face nerd-icons-blue))))
 
 (defadvice! +org-init-appearance-h--no-ligatures-a ()
   :after #'+org-init-appearance-h
@@ -12508,11 +12507,11 @@ Then, styling these two cases differently can help improve clarity in a document
 
 We also want to use HTML checkboxes, however we want to get a bit fancier than default
 #+begin_src emacs-lisp
-(appendq! org-html-checkbox-types
-          '((html-span
-             (on . "<span class='checkbox'></span>")
-             (off . "<span class='checkbox'></span>")
-             (trans . "<span class='checkbox'></span>"))))
+(cl-callf append org-html-checkbox-types
+  '((html-span
+     (on . "<span class='checkbox'></span>")
+     (off . "<span class='checkbox'></span>")
+     (trans . "<span class='checkbox'></span>"))))
 (setq org-html-checkbox-type 'html-span)
 #+end_src
 - [ ] I'm yet to do this
@@ -12535,9 +12534,9 @@ The only minor complication is that =<= and =>= are converted to =&lt;= and =&gt
 before this stage of output processing.
 
 #+begin_src emacs-lisp
-(pushnew! org-html-special-string-regexps
-          '("-&gt;" . "&#8594;")
-          '("&lt;-" . "&#8592;"))
+(dolist (pair '(("-&gt;" . "&#8594;")
+                ("&lt;-" . "&#8592;")))
+  (cl-pushnew pair org-html-special-string-regexps :test #'equal))
 #+end_src
 
 **** Header anchors
@@ -15801,9 +15800,9 @@ Lastly, whenever Emacs is non-graphical (i.e. a TUI), we want to use this by def
 
 #+begin_src emacs-lisp
 (after! ess-r-mode
-  (appendq! +ligatures-extra-symbols
-            '(:assign "⟵"
-              :multiply "×"))
+  (cl-callf append +ligatures-extra-symbols
+    '(:assign "⟵"
+      :multiply "×"))
   (set-ligatures! 'ess-r-mode
     ;; Functional
     :def "function"
